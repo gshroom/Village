@@ -1,0 +1,4 @@
+# Includes a Windows FFmpeg executable for local MP4 export.
+imageio-ffmpeg>=0.6.0,<0.7
+# Normalize Gemini image responses to PNG for previews and photo downloads.
+Pillow>=11.3
