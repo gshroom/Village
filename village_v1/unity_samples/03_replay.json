@@ -1,0 +1,25 @@
+{
+  "events": [
+    {
+      "type": "house_completed",
+      "characterElement": "earth",
+      "houseElement": "metal",
+      "villageId": "metal",
+      "site": "silver_rock_clearing",
+      "floors": "single",
+      "roof": "flat",
+      "yard": "garden",
+      "hobby_group": "reading",
+      "hobby_activity": "armchair",
+      "hobby_feature": "reading_chair",
+      "space_priority": "hobby",
+      "style": "vintage",
+      "material": "fabric",
+      "scene_text": "비 오는 저녁, 안락의자에서 책을 한 권 끝까지 읽고 싶어요.",
+      "resultKey": "metal_vintage",
+      "sessionId": "CUE-Vk6rKLuHB9x4dSgkfORx",
+      "sequence": 12
+    }
+  ],
+  "nextAfter": 12
+}

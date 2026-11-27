@@ -1,0 +1,542 @@
+{
+  "asOf": "2026-11-25",
+  "title": "내가 살고 싶은 집, 우리가 만드는 마을",
+  "elementRules": {
+    "labels": {
+      "wood": "목",
+      "fire": "화",
+      "earth": "토",
+      "metal": "금",
+      "water": "수"
+    },
+    "villageDirections": {
+      "wood": "동쪽",
+      "fire": "남쪽",
+      "earth": "중앙",
+      "metal": "서쪽",
+      "water": "북쪽"
+    },
+    "countPerCharacter": 1,
+    "countWithBirthTime": 8,
+    "countWithoutBirthTime": 6,
+    "tiePriority": [
+      "wood",
+      "fire",
+      "earth",
+      "metal",
+      "water"
+    ],
+    "generates": {
+      "wood": "fire",
+      "fire": "earth",
+      "earth": "metal",
+      "metal": "water",
+      "water": "wood"
+    },
+    "characterRule": "천간과 지지의 오행을 한 글자에 1점씩 합산한다. 최다 오행이 여러 개면 tiePriority 순서에서 처음 오는 오행을 캐릭터에 적용한다.",
+    "houseAndVillageRule": "캐릭터 오행에 해당하는 generates 값을 집 오행과 마을 오행에 함께 적용한다."
+  },
+  "categories": [
+    {
+      "id": "identity_site",
+      "label": "캐릭터와 집터",
+      "questions": [
+        {
+          "id": "Q1",
+          "label": "언제 태어났나요?",
+          "type": "birth",
+          "fields": [
+            {
+              "field": "birth_date",
+              "label": "생년월일",
+              "type": "date"
+            },
+            {
+              "field": "calendar_type",
+              "label": "달력 종류",
+              "type": "choice",
+              "options": [
+                {
+                  "value": "solar",
+                  "label": "양력"
+                },
+                {
+                  "value": "lunar",
+                  "label": "음력"
+                }
+              ]
+            },
+            {
+              "field": "is_leap_month",
+              "label": "음력 월 구분",
+              "type": "choice",
+              "when": {
+                "calendar_type": "lunar"
+              },
+              "options": [
+                {
+                  "value": false,
+                  "label": "평달"
+                },
+                {
+                  "value": true,
+                  "label": "윤달"
+                }
+              ]
+            },
+            {
+              "field": "birth_time",
+              "label": "태어난 시각",
+              "type": "time",
+              "unknownLabel": "모름",
+              "unknownValue": null
+            }
+          ]
+        },
+        {
+          "id": "Q2",
+          "label": "내 집을 지을 오행 마을에 도착했어요. 어느 자리를 고를까요?",
+          "type": "village_site",
+          "field": "site",
+          "optionsByVillage": {
+            "wood": [
+              {
+                "value": "forest_lane",
+                "label": "숲속 이웃집을 잇는 오솔길"
+              },
+              {
+                "value": "pine_clearing",
+                "label": "소나무에 둘러싸인 빈터"
+              },
+              {
+                "value": "treetop_hill",
+                "label": "나무 꼭대기 너머가 보이는 언덕"
+              }
+            ],
+            "fire": [
+              {
+                "value": "lantern_lane",
+                "label": "등불이 이어지는 골목"
+              },
+              {
+                "value": "brick_square",
+                "label": "벽돌 광장 옆 집터"
+              },
+              {
+                "value": "sunset_ridge",
+                "label": "노을이 보이는 능선"
+              }
+            ],
+            "earth": [
+              {
+                "value": "field_lane",
+                "label": "들판을 지나는 흙길"
+              },
+              {
+                "value": "stone_wall_plot",
+                "label": "낮은 돌담 안쪽의 빈터"
+              },
+              {
+                "value": "terrace_hill",
+                "label": "층층이 밭이 보이는 언덕"
+              }
+            ],
+            "metal": [
+              {
+                "value": "market_lane",
+                "label": "장터 옆 골목"
+              },
+              {
+                "value": "silver_rock_clearing",
+                "label": "은빛 바위 사이의 빈터"
+              },
+              {
+                "value": "village_hill",
+                "label": "마을이 내려다보이는 언덕"
+              }
+            ],
+            "water": [
+              {
+                "value": "bridge_lane",
+                "label": "작은 다리가 이어진 골목"
+              },
+              {
+                "value": "reed_bank",
+                "label": "갈대가 자라는 물가"
+              },
+              {
+                "value": "lake_hill",
+                "label": "호수가 내려다보이는 언덕"
+              }
+            ]
+          },
+          "clearOnVillageChange": [
+            "site"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exterior",
+      "label": "집의 외관",
+      "questions": [
+        {
+          "id": "Q3",
+          "label": "어떤 층 구성이 내 생활에 가장 잘 맞을까요?",
+          "type": "choice",
+          "field": "floors",
+          "options": [
+            {
+              "value": "single",
+              "label": "단층집",
+              "description": "계단 없이 한 층에서 모든 공간을 오가요."
+            },
+            {
+              "value": "loft",
+              "label": "복층집",
+              "description": "한 층에서 주로 생활하고, 계단 위 작은 공간은 나만의 자리로 써요."
+            },
+            {
+              "value": "two_story",
+              "label": "이층집",
+              "description": "아래층과 위층을 나눠 두 층 모두 생활 공간으로 써요."
+            }
+          ]
+        },
+        {
+          "id": "Q4",
+          "label": "집을 정면에서 봤을 때 어떤 모습이 마음에 드나요?",
+          "type": "choice",
+          "field": "roof",
+          "options": [
+            {
+              "value": "gable",
+              "label": "세모지붕 집",
+              "description": "큰 세모지붕 아래 현관에도 작은 세모지붕이 있어요."
+            },
+            {
+              "value": "flat",
+              "label": "반듯한 네모 집",
+              "description": "평평한 지붕과 곧은 벽이 만나 정면이 네모 모양이에요."
+            },
+            {
+              "value": "shed",
+              "label": "한쪽 경사지붕 집",
+              "description": "한쪽 벽이 높아서 지붕선이 비스듬히 내려와요."
+            }
+          ]
+        },
+        {
+          "id": "Q5",
+          "label": "내 집에 어떤 마당을 두고 싶나요?",
+          "type": "choice",
+          "field": "yard",
+          "options": [
+            {
+              "value": "garden",
+              "label": "꽃이나 채소를 직접 기르는 마당"
+            },
+            {
+              "value": "patio",
+              "label": "의자와 테이블을 놓고 쉬는 작은 마당"
+            },
+            {
+              "value": "none",
+              "label": "마당 없이 실내를 넉넉하게 쓰는 집"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "living",
+      "label": "내 생활이 담긴 공간",
+      "questions": [
+        {
+          "id": "Q6",
+          "label": "집에서 여유가 생기면 어떤 취미를 즐기고 싶나요?",
+          "type": "choice",
+          "field": "hobby_group",
+          "options": [
+            {
+              "value": "music",
+              "label": "악기 연주"
+            },
+            {
+              "value": "cooking",
+              "label": "요리·베이킹"
+            },
+            {
+              "value": "art",
+              "label": "그림·만들기"
+            },
+            {
+              "value": "reading",
+              "label": "독서"
+            },
+            {
+              "value": "gaming",
+              "label": "게임"
+            },
+            {
+              "value": "media",
+              "label": "음악·영화 감상"
+            },
+            {
+              "value": "other",
+              "label": "직접 입력"
+            }
+          ],
+          "clearOnChange": [
+            "hobby_activity",
+            "hobby_feature",
+            "hobby_text"
+          ]
+        },
+        {
+          "id": "Q6-1",
+          "label": "그 취미를 집에서 어떻게 즐기고 싶나요?",
+          "type": "hobby_activity",
+          "field": "hobby_activity",
+          "featureField": "hobby_feature",
+          "textField": "hobby_text",
+          "optionsByHobby": {
+            "music": [
+              {
+                "value": "piano",
+                "label": "피아노·키보드 연주하기",
+                "feature": "keyboard_setup"
+              },
+              {
+                "value": "strings",
+                "label": "기타 등 현악기 연주하기",
+                "feature": "string_setup"
+              },
+              {
+                "value": "drums",
+                "label": "드럼 등 타악기 연주하기",
+                "feature": "drum_setup"
+              },
+              {
+                "value": "custom_instrument",
+                "label": "다른 악기 연주하기",
+                "feature": "custom_music_space",
+                "textLabel": "악기 이름"
+              }
+            ],
+            "cooking": [
+              {
+                "value": "recipe",
+                "label": "새로운 요리 해 보기",
+                "feature": "prep_counter"
+              },
+              {
+                "value": "baking",
+                "label": "반죽하고 빵 굽기",
+                "feature": "baking_station"
+              },
+              {
+                "value": "hosting",
+                "label": "손님에게 한 상 차리기",
+                "feature": "dining_setup"
+              }
+            ],
+            "art": [
+              {
+                "value": "drawing",
+                "label": "책상에서 그림 그리기",
+                "feature": "drawing_desk"
+              },
+              {
+                "value": "easel",
+                "label": "이젤에서 그림 그리기",
+                "feature": "easel_corner"
+              },
+              {
+                "value": "craft",
+                "label": "큰 작업대에서 만들기",
+                "feature": "craft_table"
+              }
+            ],
+            "reading": [
+              {
+                "value": "notes",
+                "label": "책상에서 메모하며 읽기",
+                "feature": "reading_desk"
+              },
+              {
+                "value": "armchair",
+                "label": "안락의자에서 읽기",
+                "feature": "reading_chair"
+              },
+              {
+                "value": "lying_down",
+                "label": "누워서 책 읽기",
+                "feature": "reading_daybed"
+              }
+            ],
+            "gaming": [
+              {
+                "value": "pc",
+                "label": "PC 게임 하기",
+                "feature": "pc_desk"
+              },
+              {
+                "value": "console",
+                "label": "소파에서 TV로 게임하기",
+                "feature": "console_setup"
+              },
+              {
+                "value": "board",
+                "label": "보드게임 하기",
+                "feature": "game_table"
+              }
+            ],
+            "media": [
+              {
+                "value": "headphones",
+                "label": "헤드폰으로 음악 듣기",
+                "feature": "headphone_corner"
+              },
+              {
+                "value": "speakers",
+                "label": "스피커로 음악 듣기",
+                "feature": "listening_setup"
+              },
+              {
+                "value": "movie",
+                "label": "큰 화면으로 영화 보기",
+                "feature": "movie_setup"
+              }
+            ],
+            "other": [
+              {
+                "value": "custom",
+                "label": "내가 하고 싶은 활동",
+                "feature": "custom_hobby_space",
+                "textLabel": "활동 이름"
+              }
+            ]
+          },
+          "help": "6번에서 고른 취미에 해당하는 활동 하나를 골라 주세요. ‘직접 입력’을 골랐다면 하고 싶은 활동을 적어 주세요.",
+          "maxLength": null,
+          "proposedMaxLengthRange": [
+            15,
+            20
+          ],
+          "textRule": "textLabel이 있는 활동은 해당 이름을 입력받고, 다른 활동을 고르면 hobby_text를 비운다."
+        },
+        {
+          "id": "Q7",
+          "label": "집 안에서 어느 공간을 가장 넉넉하게 쓰고 싶나요?",
+          "type": "choice",
+          "field": "space_priority",
+          "options": [
+            {
+              "value": "living",
+              "label": "거실",
+              "description": "큰 소파를 놓고도 바닥에 앉거나 누울 자리가 있으면 좋겠어요."
+            },
+            {
+              "value": "kitchen",
+              "label": "주방과 식사 공간",
+              "description": "조리대를 넓게 쓰고 큰 식탁도 놓고 싶어요."
+            },
+            {
+              "value": "bedroom",
+              "label": "침실",
+              "description": "침대 옆에 안락의자를 놓고 혼자 쉴 자리를 만들고 싶어요."
+            },
+            {
+              "value": "hobby",
+              "label": "취미 공간",
+              "description": "좋아하는 일에 쓰는 도구와 재료를 펼쳐 두고 싶어요."
+            },
+            {
+              "value": "balanced",
+              "label": "골고루",
+              "description": "거실과 침실, 주방에 여유 공간을 고르게 두고 싶어요."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interior",
+      "label": "인테리어 취향",
+      "questions": [
+        {
+          "id": "Q8",
+          "label": "어떤 분위기의 집에서 가장 오래 머물고 싶나요?",
+          "type": "choice",
+          "field": "style",
+          "options": [
+            {
+              "value": "modern",
+              "label": "모던",
+              "description": "선이 반듯한 가구를 놓고 여백을 넉넉하게 둔 깔끔한 집"
+            },
+            {
+              "value": "vintage",
+              "label": "빈티지",
+              "description": "오래된 장식장과 손때 묻은 가구가 어우러진 집"
+            },
+            {
+              "value": "natural",
+              "label": "내추럴",
+              "description": "밝은 나무 가구와 부드러운 천으로 꾸민 편안한 집"
+            },
+            {
+              "value": "future",
+              "label": "미래도시",
+              "description": "매끈한 가구와 벽을 따라 이어지는 조명으로 꾸민 집"
+            }
+          ]
+        },
+        {
+          "id": "Q9",
+          "label": "집 안에서 가장 많이 보고 싶은 재료는 무엇인가요?",
+          "type": "choice",
+          "field": "material",
+          "options": [
+            {
+              "value": "wood",
+              "label": "나무",
+              "description": "바닥과 수납장에 드러나는 자연스러운 나뭇결"
+            },
+            {
+              "value": "fabric",
+              "label": "패브릭",
+              "description": "천 소파와 도톰한 러그처럼 부드러운 직물"
+            },
+            {
+              "value": "stone_tile",
+              "label": "돌과 타일",
+              "description": "돌무늬가 보이는 상판과 타일로 마감한 벽"
+            },
+            {
+              "value": "metal_glass",
+              "label": "금속과 유리",
+              "description": "가느다란 금속 선반과 빛이 통하는 유리 수납장"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "scene",
+      "label": "내가 살고 싶은 한 장면",
+      "questions": [
+        {
+          "id": "Q10",
+          "label": "내가 지은 집에서 어떤 순간을 보내고 싶나요?",
+          "type": "text",
+          "field": "scene_text",
+          "maxLength": 50,
+          "help": "하루 중 언제, 집 어디에서, 무엇을 하고 있는지 자유롭게 적어 주세요.",
+          "example": "해 질 무렵, 주방에서 갓 구운 빵을 한 조각 맛보고 싶어요."
+        }
+      ]
+    }
+  ]
+}
