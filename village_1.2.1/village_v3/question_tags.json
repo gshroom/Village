@@ -1,0 +1,293 @@
+{
+  "schemaVersion": 3,
+  "title": "오행 마을에서 짓는 나의 집",
+  "recommendationBasis": "complement",
+  "elementRules": {
+    "labels": {
+      "wood": "목",
+      "fire": "화",
+      "earth": "토",
+      "metal": "금",
+      "water": "수"
+    },
+    "villageDirections": {
+      "wood": "동쪽",
+      "fire": "남쪽",
+      "earth": "중앙",
+      "metal": "서쪽",
+      "water": "북쪽"
+    },
+    "countPerCharacter": 1,
+    "countWithBirthTime": 8,
+    "countWithoutBirthTime": 6,
+    "tiePriority": [
+      "wood",
+      "fire",
+      "earth",
+      "metal",
+      "water"
+    ],
+    "characterRule": "천간과 지지의 오행을 한 글자에 1점씩 합산한다. 최다 오행이 여러 개면 tiePriority 순서에서 처음 오는 오행을 캐릭터에 적용한다.",
+    "houseAndVillageRule": "오행 분포에서 가장 적게 나온 오행을 보완 테마와 마을에 적용한다. 동점이면 tiePriority에서 먼저 나오는 오행을 선택한다.",
+    "themes": {
+      "wood": {
+        "character": "청룡",
+        "color": "teal",
+        "colorLabel": "청록색"
+      },
+      "fire": {
+        "character": "주작",
+        "color": "vermilion",
+        "colorLabel": "주홍색"
+      },
+      "earth": {
+        "character": "기린",
+        "color": "ochre",
+        "colorLabel": "황토색"
+      },
+      "metal": {
+        "character": "백호",
+        "color": "silver_gray",
+        "colorLabel": "은회색"
+      },
+      "water": {
+        "character": "현무",
+        "color": "ink_navy",
+        "colorLabel": "먹빛 남색"
+      }
+    }
+  },
+  "categories": [
+    {
+      "id": "identity",
+      "label": "나의 사주와 오행",
+      "questions": [
+        {
+          "id": "Q1",
+          "label": "언제 태어났나요?",
+          "type": "birth",
+          "fields": [
+            {
+              "field": "birth_date",
+              "label": "생년월일",
+              "type": "date"
+            },
+            {
+              "field": "calendar_type",
+              "label": "달력 종류",
+              "type": "choice",
+              "options": [
+                {
+                  "value": "solar",
+                  "label": "양력"
+                },
+                {
+                  "value": "lunar",
+                  "label": "음력"
+                }
+              ]
+            },
+            {
+              "field": "is_leap_month",
+              "label": "음력 월 구분",
+              "type": "choice",
+              "when": {
+                "calendar_type": "lunar"
+              },
+              "options": [
+                {
+                  "value": false,
+                  "label": "평달"
+                },
+                {
+                  "value": true,
+                  "label": "윤달"
+                }
+              ]
+            },
+            {
+              "field": "birth_time",
+              "label": "태어난 시각",
+              "type": "time",
+              "unknownLabel": "모름",
+              "unknownValue": null
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exterior",
+      "label": "오행을 담은 집의 외관",
+      "questions": [
+        {
+          "id": "Q2",
+          "label": "집을 정면에서 바라보면 어떤 모습이었으면 하나요?",
+          "type": "choice",
+          "field": "roof",
+          "options": [
+            {
+              "value": "gable",
+              "label": "세모지붕 집",
+              "description": "큰 세모지붕 아래, 현관에도 작은 세모지붕이 있어요."
+            },
+            {
+              "value": "flat",
+              "label": "반듯한 네모 집",
+              "description": "평평한 지붕과 곧은 벽이 만나 정면이 네모 모양이에요."
+            },
+            {
+              "value": "shed",
+              "label": "한쪽으로 기운 지붕 집",
+              "description": "한쪽 벽이 더 높아서 지붕선이 비스듬히 내려와요."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "interior",
+      "label": "인테리어와 오행 표현",
+      "questions": [
+        {
+          "id": "Q3",
+          "label": "나에게 추천된 색은 [상징색]입니다. 집의 기본색은 어떤 색으로 하고 싶나요?",
+          "type": "choice",
+          "field": "base_color",
+          "options": [
+            {
+              "value": "recommended",
+              "label": "추천색을 기본색으로 사용"
+            },
+            {
+              "value": "white_ivory",
+              "label": "흰색·아이보리"
+            },
+            {
+              "value": "gray_black",
+              "label": "회색·검정"
+            },
+            {
+              "value": "beige_brown",
+              "label": "베이지·갈색"
+            },
+            {
+              "value": "blue_green",
+              "label": "청색·녹색"
+            },
+            {
+              "value": "red_purple",
+              "label": "붉은색·보라색"
+            }
+          ]
+        },
+        {
+          "id": "Q4",
+          "label": "어떤 분위기의 집에서 가장 오래 머물고 싶나요?",
+          "type": "choice",
+          "field": "style",
+          "options": [
+            {
+              "value": "modern",
+              "label": "모던",
+              "description": "반듯한 가구와 깔끔한 여백"
+            },
+            {
+              "value": "vintage",
+              "label": "빈티지",
+              "description": "오래된 장식장과 따뜻한 질감"
+            },
+            {
+              "value": "natural",
+              "label": "내추럴",
+              "description": "자연 소재와 부드러운 분위기"
+            },
+            {
+              "value": "future",
+              "label": "미래도시",
+              "description": "매끈한 가구와 선형 조명"
+            }
+          ]
+        },
+        {
+          "id": "Q5",
+          "label": "나의 보완 오행을 상징하는 소품 중 무엇을 두고 싶나요?",
+          "type": "element_object",
+          "field": "element_object",
+          "optionsByElement": {
+            "wood": [
+              {
+                "value": "potted_plant",
+                "label": "화분"
+              },
+              {
+                "value": "wood_ornament",
+                "label": "목재 장식품"
+              },
+              {
+                "value": "botanical_print",
+                "label": "식물 그림"
+              }
+            ],
+            "fire": [
+              {
+                "value": "red_lamp",
+                "label": "붉은 조명"
+              },
+              {
+                "value": "candle",
+                "label": "캔들"
+              },
+              {
+                "value": "sun_print",
+                "label": "태양 그림"
+              }
+            ],
+            "earth": [
+              {
+                "value": "pottery",
+                "label": "도자기"
+              },
+              {
+                "value": "ochre_vase",
+                "label": "황토색 화병"
+              },
+              {
+                "value": "stone_ornament",
+                "label": "돌 장식품"
+              }
+            ],
+            "metal": [
+              {
+                "value": "metal_clock",
+                "label": "금속 시계"
+              },
+              {
+                "value": "silver_frame",
+                "label": "은색 액자"
+              },
+              {
+                "value": "metal_sculpture",
+                "label": "금속 조형물"
+              }
+            ],
+            "water": [
+              {
+                "value": "small_fountain",
+                "label": "작은 분수"
+              },
+              {
+                "value": "aquarium",
+                "label": "어항"
+              },
+              {
+                "value": "wave_print",
+                "label": "물결 그림"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
