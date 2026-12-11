@@ -1,0 +1,33 @@
+{
+  "events": [
+    {
+      "schemaVersion": 3,
+      "type": "house_completed",
+      "questionId": "Q5",
+      "questionIndex": 5,
+      "questionCount": 5,
+      "categoryId": "interior",
+      "selectedValue": "potted_plant",
+      "sceneKey": "wood.complete.village_entry",
+      "characterElement": "earth",
+      "complementElement": "wood",
+      "houseElement": "wood",
+      "villageId": "wood",
+      "representativeColor": "ochre",
+      "complementColor": "teal",
+      "recommendationBasis": "complement",
+      "recommendedColor": "teal",
+      "villageDirection": "동쪽",
+      "roof": "gable",
+      "base_color": "recommended",
+      "style": "natural",
+      "element_object": "potted_plant",
+      "resolvedBaseColor": "teal",
+      "resultKey": "wood_natural",
+      "mainSceneKey": "wood.complete.house",
+      "sessionId": "Y1M6rTCh6OTpKKgpB8V7wlqj",
+      "sequence": 12
+    }
+  ],
+  "nextAfter": 12
+}

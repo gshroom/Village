@@ -1,0 +1,365 @@
+"""모바일 체험과 Unity 이벤트를 제공하는 로컬 전시 서버."""
+from __future__ import annotations
+
+import argparse
+import json
+import mimetypes
+import secrets
+import socket
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+if __package__:
+    from .birth import analyze_birth
+    from .logic import CONTENT, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
+else:
+    from birth import analyze_birth
+    from logic import CONTENT, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
+
+STATIC = Path(__file__).resolve().parent / "static"
+MAX_BODY = 64 * 1024
+CAMERA_DIRECTIONS = ("left", "right", "up", "down")
+CAMERA_MOVEMENTS = (*CAMERA_DIRECTIONS, "reset")
+CAMERA_HOLD_TIMEOUT = 0.45
+
+
+class RequestError(ValueError):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+class Exhibit:
+    def __init__(self):
+        self.sessions = {}
+        self.events = []
+        self.camera_holds = {}
+        self.lock = threading.Lock()
+
+    def publish(self, session_id, event):
+        # All callers hold the exhibit lock, including when assigning the cursor.
+        event = {**event, "sessionId": session_id, "sequence": len(self.events) + 1}
+        self.events.append(event)
+        self.camera_holds.pop(session_id, None)
+        if event["type"] == "question_answered":
+            self.sessions[session_id]["lastView"] = event
+            self.sessions[session_id]["reviewing"] = False
+        return event
+
+    def start(self, payload):
+        analysis = analyze_birth(payload)
+        session_id = payload.get("sessionId")
+        identity = {key: analysis[key] for key in ("characterElement", "complementElement", "houseElement", "villageId")}
+        with self.lock:
+            if "sessionId" in payload:
+                if not isinstance(session_id, str) or not session_id:
+                    raise ValueError("유효한 체험 번호를 보내 주세요.")
+                session = self.sessions.get(session_id)
+                if session is None:
+                    raise RequestError(404, "체험 정보를 찾을 수 없어요. 처음부터 다시 시작해 주세요.")
+                if session["resetEvent"]:
+                    raise RequestError(409, "종료된 체험이에요. 처음부터 다시 시작해 주세요.")
+                if session["completedEvent"]:
+                    raise RequestError(409, "이미 마을에 등록된 집이에요. 새 체험을 시작해 주세요.")
+            else:
+                session_id = secrets.token_urlsafe(18)
+                session = {"identity": None, "lastProgress": None, "lastView": None, "answers": {},
+                           "completedEvent": None, "resetEvent": None, "reviewing": False}
+                self.sessions[session_id] = session
+            previous = session["lastProgress"]
+            if (session["identity"] != identity or not previous or previous["questionId"] != "Q1"
+                    or session["lastView"]["questionId"] != "Q1"):
+                event = self.publish(session_id, question_event(identity, "Q1", {}))
+                session.update(identity=identity, lastProgress=event, answers={})
+        return {"sessionId": session_id, "schemaVersion": CONTENT["schemaVersion"],
+                **analysis, **identity_colors(identity)}
+
+    def preview(self, payload):
+        session_id = payload.get("sessionId")
+        question = payload.get("questionId")
+        restore = payload.get("restore", False)
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError("sessionId가 필요합니다.")
+        if question not in QUESTION_IDS or not isinstance(restore, bool):
+            raise ValueError("미리보기 문항을 확인해 주세요.")
+        if question == "Q1" and not restore:
+            raise ValueError("출생 정보는 먼저 확인해 주세요.")
+
+        with self.lock:
+            session = self.sessions.get(session_id)
+            if session is None:
+                raise RequestError(404, "체험 정보를 찾을 수 없어요. 처음부터 다시 시작해 주세요.")
+            if session["resetEvent"]:
+                raise RequestError(409, "종료된 체험이에요. 처음부터 다시 시작해 주세요.")
+            if session["completedEvent"]:
+                raise RequestError(409, "이미 마을에 등록된 집이에요. 새 체험을 시작해 주세요.")
+            if restore:
+                # Restore only the confirmed prefix ending at the screen reached by Back.
+                prefix = QUESTION_IDS[1:QUESTION_IDS.index(question) + 1]
+                answers = {key: session["answers"][key] for key in prefix if key in session["answers"]}
+            else:
+                answers = payload.get("answers")
+            event = question_event(session["identity"], question, answers)
+            return self.publish(session_id, {**event, "preview": True})
+
+    def camera(self, payload):
+        session_id = payload.get("sessionId")
+        action = payload.get("action")
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError("sessionId가 필요합니다.")
+        if action not in (*CAMERA_MOVEMENTS, "hold", "stop", "exterior", "interior",
+                          "enter_interior", "show_review", "resume"):
+            raise ValueError("카메라 명령을 확인해 주세요.")
+        with self.lock:
+            session = self.sessions.get(session_id)
+            if session is None:
+                raise RequestError(404, "체험 정보를 찾을 수 없어요. 처음부터 다시 시작해 주세요.")
+            if session["resetEvent"] or session["completedEvent"]:
+                raise RequestError(409, "종료된 체험이에요. 처음부터 다시 시작해 주세요.")
+            if action == "stop":
+                self.camera_holds.pop(session_id, None)
+                return {"cameraHeld": False}
+            view = session["lastView"]
+            progress = session["lastProgress"]
+            if not view.get("roof"):
+                raise ValueError("집 외관을 먼저 골라 주세요.")
+            if action == "hold":
+                direction = payload.get("direction")
+                if direction not in CAMERA_DIRECTIONS:
+                    raise ValueError("카메라 방향을 확인해 주세요.")
+                self.camera_holds[session_id] = (direction, time.monotonic() + CAMERA_HOLD_TIMEOUT)
+                return {"cameraHeld": True}
+
+            if action == "enter_interior":
+                if progress["questionId"] != "Q3":
+                    raise ValueError("Q3의 집 색을 먼저 확정해 주세요.")
+                if view.get("openingInterior"):
+                    return view
+                if view != progress:
+                    raise ValueError("Q3에서 다음을 눌러 실내로 들어가 주세요.")
+                event = {**view, "questionId": "Q4", "questionIndex": view["questionIndex"] + 1,
+                         "selectedValue": None, "sceneKey": f"{view['villageId']}.Q4.interior",
+                         "openingInterior": True, "preview": True}
+                return self.publish(session_id, event)
+
+            if action in CAMERA_MOVEMENTS:
+                return self.publish(session_id, {"type": "camera_move", "cameraDirection": action})
+
+            if action == "show_review":
+                if progress["questionId"] != LAST_QUESTION or view != progress:
+                    raise ValueError("마지막 답변을 먼저 확정해 주세요.")
+                session["reviewing"] = True
+                action = "exterior"
+            elif not session["reviewing"]:
+                if action == "resume" and view == progress and progress["questionId"] == LAST_QUESTION:
+                    return self.publish(session_id, {"type": "camera_view", "cameraView": "interior"})
+                raise ValueError("집을 완성한 뒤 외관과 내부를 전환할 수 있어요.")
+            elif action == "resume":
+                session["reviewing"] = False
+                action = "interior"
+            return self.publish(session_id, {"type": "camera_view", "cameraView": action})
+
+    def reset(self, payload):
+        session_id = payload.get("sessionId")
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError("sessionId가 필요합니다.")
+        with self.lock:
+            session = self.sessions.get(session_id)
+            if session is None:
+                return {"reset": True}
+            if not session["resetEvent"]:
+                event = question_event(session["identity"], "Q1", {})
+                session["resetEvent"] = self.publish(session_id, {**event, "preview": True})
+            return session["resetEvent"]
+
+    def submit(self, payload, final=False):
+        session_id = payload.get("sessionId")
+        answers = payload.get("answers")
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError("sessionId가 필요합니다.")
+        if not isinstance(answers, dict):
+            raise ValueError("answers에는 문항별 답변을 넣어 주세요.")
+        with self.lock:
+            session = self.sessions.get(session_id)
+            if session is None:
+                raise RequestError(404, "체험 정보를 찾을 수 없어요. 처음부터 다시 시작해 주세요.")
+            completed = session["completedEvent"]
+            if session["resetEvent"]:
+                if completed and final and session["answers"] == answers:
+                    return completed
+                raise RequestError(409, "종료된 체험이에요. 처음부터 다시 시작해 주세요.")
+            if completed:
+                if final and session["answers"] == answers:
+                    return completed
+                previous = session["lastProgress"]
+                if (not final and previous and session["answers"] == answers
+                        and previous["questionId"] == payload.get("questionId") == LAST_QUESTION):
+                    return previous
+                raise RequestError(409, "이미 마을에 등록된 집이에요. 새 체험을 시작해 주세요.")
+            if final:
+                event = final_event(session["identity"], answers)
+                if (session["answers"] != answers or session["lastProgress"]["questionId"] != LAST_QUESTION
+                        or session["lastView"] != session["lastProgress"]):
+                    # A direct completion still publishes the chosen object before the final house.
+                    progress = question_event(session["identity"], LAST_QUESTION, answers)
+                    session["lastProgress"] = self.publish(session_id, progress)
+                event = self.publish(session_id, event)
+                session["completedEvent"] = event
+            else:
+                question = payload.get("questionId")
+                if not isinstance(question, str) or question == "Q1":
+                    raise ValueError("출생 정보 다음에 진행할 questionId가 필요합니다.")
+                event = question_event(session["identity"], question, answers)
+                previous = session["lastProgress"]
+                if (previous["questionId"] == question and session["answers"] == answers
+                        and session["lastView"] == previous):
+                    return previous
+                event = self.publish(session_id, event)
+                session["lastProgress"] = event
+            session["answers"] = answers
+            return event
+
+    def poll(self, query):
+        try:
+            after = int(query.get("after", ["0"])[0])
+            if after < 0:
+                raise ValueError
+        except ValueError:
+            raise ValueError("after에는 마지막으로 읽은 이벤트 번호(0 이상)를 넣어 주세요.") from None
+        session_id = query.get("sessionId", [None])[0]
+        with self.lock:
+            cursor = len(self.events)
+            if after > cursor:
+                raise RequestError(409, "이벤트 번호가 초기화됐어요. after=0부터 다시 요청해 주세요.")
+            events = self.events[after:cursor]
+            if session_id is not None:
+                events = [event for event in events if event["sessionId"] == session_id]
+            result = {"events": events, "nextAfter": cursor}
+            now = time.monotonic()
+            active = []
+            for sid, (direction, deadline) in list(self.camera_holds.items()):
+                if deadline <= now:
+                    del self.camera_holds[sid]
+                elif session_id is None or sid == session_id:
+                    active.append({"sessionId": sid, "direction": direction, "secondsLeft": deadline - now})
+            if active:
+                result["cameraHolds"] = active
+            return result
+
+
+class ExhibitServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, address):
+        self.exhibit = Exhibit()
+        super().__init__(address, Handler)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def send_bytes(self, body, content_type, status=200):
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def json_reply(self, obj, status=200):
+        self.send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"),
+                        "application/json; charset=utf-8", status)
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        if url.path == "/api/config":
+            return self.json_reply(CONTENT)
+        if url.path == "/api/events":
+            try:
+                return self.json_reply(self.server.exhibit.poll(parse_qs(url.query, keep_blank_values=True)))
+            except ValueError as exc:
+                return self.json_reply({"error": str(exc)}, getattr(exc, "status", 400))
+        name = "index.html" if url.path == "/" else url.path[1:]
+        if not name or "/" in name or "\\" in name or ":" in name or name.startswith("."):
+            return self.json_reply({"error": "페이지를 찾을 수 없어요."}, 404)
+        asset = STATIC / name
+        if not asset.is_file():
+            return self.json_reply({"error": "페이지를 찾을 수 없어요."}, 404)
+        mime = {".js": "text/javascript", ".css": "text/css"}.get(asset.suffix)
+        mime = mime or mimetypes.guess_type(asset.name)[0] or "application/octet-stream"
+        self.send_bytes(asset.read_bytes(), mime + ("; charset=utf-8" if mime.startswith("text/") else ""))
+
+    def do_POST(self):
+        route = urlsplit(self.path).path
+        if route not in {"/api/birth", "/api/preview", "/api/progress", "/api/complete", "/api/reset", "/api/camera"}:
+            return self.json_reply({"error": "요청 주소를 확인해 주세요."}, 404)
+        if self.headers.get_content_type() != "application/json":
+            return self.json_reply({"error": "application/json 본문이 필요합니다."}, 415)
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            if not 0 < size <= MAX_BODY:
+                raise RequestError(413 if size > MAX_BODY else 400, "요청 본문 크기를 확인해 주세요.")
+            obj = json.loads(self.rfile.read(size).decode("utf-8"))
+            if not isinstance(obj, dict):
+                raise ValueError("JSON 객체를 보내 주세요.")
+            if route == "/api/birth":
+                result = self.server.exhibit.start(obj)
+            elif route == "/api/preview":
+                result = self.server.exhibit.preview(obj)
+            elif route == "/api/reset":
+                result = self.server.exhibit.reset(obj)
+            elif route == "/api/camera":
+                result = self.server.exhibit.camera(obj)
+            else:
+                result = self.server.exhibit.submit(obj, final=(route == "/api/complete"))
+            self.json_reply(result)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self.json_reply({"error": "UTF-8 JSON 본문을 확인해 주세요."}, 400)
+        except ValueError as exc:
+            self.json_reply({"error": str(exc)}, getattr(exc, "status", HTTPStatus.BAD_REQUEST))
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def question_page_instructions(host, port):
+    address = IPv4Address(host)
+    if address.is_loopback:
+        return f"이 PC에서 질문 페이지 미리보기  http://{address}:{port}/"
+    if address.is_unspecified:
+        try:
+            local = {IPv4Address(ip) for ip in socket.gethostbyname_ex(socket.gethostname())[2]}
+        except OSError:
+            local = set()
+        candidates = [ip for ip in local if not (ip.is_loopback or ip.is_unspecified or ip.is_link_local)]
+        if len(candidates) != 1:
+            return (
+                "관람객 휴대폰용 질문 페이지\n"
+                "서버 PC에서 ipconfig를 실행해 휴대폰과 같은 네트워크의 IPv4 주소를 확인하세요.\n"
+                f"휴대폰 브라우저에 http://<확인한 IPv4 주소>:{port}/ 를 입력하세요."
+            )
+        address = candidates[0]
+    return (f"관람객 휴대폰용 질문 페이지  http://{address}:{port}/\n"
+            "서버 PC와 같은 Wi-Fi에서 이 주소를 여세요.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1", help="같은 Wi-Fi의 휴대폰에서 열려면 0.0.0.0")
+    parser.add_argument("--port", type=int, default=8766)
+    args = parser.parse_args()
+    with ExhibitServer((args.host, args.port)) as server:
+        print(question_page_instructions(*server.server_address), flush=True)
+        print("전시장 메인 화면과 마을 화면은 Unity에서 실행합니다.", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == "__main__":
+    main()
