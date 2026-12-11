@@ -16,16 +16,22 @@ from urllib.parse import parse_qs, urlsplit
 
 if __package__:
     from .birth import analyze_birth
-    from .logic import CONTENT, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
+    from .logic import CONTENT, ELEMENT_RULES, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
 else:
     from birth import analyze_birth
-    from logic import CONTENT, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
+    from logic import CONTENT, ELEMENT_RULES, LAST_QUESTION, QUESTION_IDS, final_event, identity_colors, question_event
 
 STATIC = Path(__file__).resolve().parent / "static"
 MAX_BODY = 64 * 1024
 CAMERA_DIRECTIONS = ("left", "right", "up", "down")
 CAMERA_MOVEMENTS = (*CAMERA_DIRECTIONS, "reset")
 CAMERA_HOLD_TIMEOUT = 0.45
+DEFAULT_VILLAGE_HOUR = 18.75
+VILLAGE_HOURS_PER_SECOND = 1 / 120
+PLACEMENT_READY_MARKER = b"village-v3-house-placement-1"
+VILLAGE_READY_MARKER = b"village-v3-village-tour-1"
+HOUSE_FIELDS = ("houseId", "villageId", "villageDirection", "complementElement", "roof",
+                "base_color", "resolvedBaseColor", "style", "element_object")
 
 
 class RequestError(ValueError):
@@ -35,16 +41,98 @@ class RequestError(ValueError):
 
 
 class Exhibit:
-    def __init__(self):
+    def __init__(self, catalog_path=None):
         self.sessions = {}
         self.events = []
+        self.catalog_path = catalog_path
+        self.houses = {}
+        self.stream = secrets.token_urlsafe(12)
         self.camera_holds = {}
+        self.visible_session_id = None
         self.lock = threading.Lock()
+        if catalog_path is not None and catalog_path.exists():
+            for house in json.loads(catalog_path.read_text(encoding="utf-8")):
+                self.houses[house["houseId"]] = house
+                self.append_event(house)
+
+    def append_event(self, event):
+        event = {**event, "sequence": len(self.events) + 1}
+        self.events.append(event)
+        return event
+
+    def save_houses(self, houses):
+        if self.catalog_path is not None:
+            temporary = self.catalog_path.with_suffix(".tmp")
+            try:
+                temporary.write_text(json.dumps(list(houses.values()), ensure_ascii=False), encoding="utf-8")
+                temporary.replace(self.catalog_path)
+            except OSError as error:
+                raise RequestError(500, "마을의 집 목록을 저장할 수 없어요.") from error
+        self.houses = houses
+
+    def district(self, query):
+        village = query.get("district", [None])[0]
+        if village not in ELEMENT_RULES["villageDirections"]:
+            raise ValueError("오행 구역을 확인해 주세요.")
+        with self.lock:
+            return {"houses": [{field: house[field] for field in HOUSE_FIELDS}
+                               for house in self.houses.values() if house["villageId"] == village]}
+
+    def visit(self, payload):
+        sid, house_id = payload.get("sessionId"), payload.get("houseId")
+        if not isinstance(sid, str) or (house_id is not None and not isinstance(house_id, str)):
+            raise ValueError("체험 번호와 집을 확인해 주세요.")
+        with self.lock:
+            session = self.sessions.get(sid)
+            if not session or not session["completedEvent"] or session["resetEvent"]:
+                raise RequestError(409, "집을 마을에 보낸 뒤 둘러볼 수 있어요.")
+            if house_id is None:
+                session["visiting"] = None
+                if self.visible_session_id == sid:
+                    self.publish(sid, question_event(session["identity"], "Q1", {}))
+                return {"visiting": False}
+            house = self.houses.get(house_id)
+            if not house:
+                raise RequestError(410, "이 집은 마을에 없어요. 구역을 다시 선택해 주세요.")
+            session["visiting"] = house_id
+            self.publish(sid, {**house, "type": "question_answered"})
+            session["reviewing"] = True
+            self.publish(sid, {"type": "camera_view", "cameraView": "exterior"})
+            return {**{field: house[field] for field in HOUSE_FIELDS},
+                    "villageClock": self.clock_snapshot(sid, session, time.monotonic())}
+
+    def clear_village(self):
+        with self.lock:
+            self.save_houses({})
+            for sid, session in self.sessions.items():
+                if session.get("visiting") and self.visible_session_id == sid:
+                    self.publish(sid, question_event(session["identity"], "Q1", {}))
+                session["visiting"] = None
+            return self.append_event({"type": "village_cleared"})
+
+    @staticmethod
+    def clock_snapshot(session_id, session, now):
+        started = session["clock_started"]
+        elapsed = max(0, now - started) if started is not None else 0
+        return {
+            "sessionId": session_id,
+            "hour": (session["clock_hour"] + elapsed * VILLAGE_HOURS_PER_SECOND) % 24,
+            "locked": session["clock_locked"],
+            "hoursPerSecond": VILLAGE_HOURS_PER_SECOND if started is not None else 0,
+        }
 
     def publish(self, session_id, event):
         # All callers hold the exhibit lock, including when assigning the cursor.
-        event = {**event, "sessionId": session_id, "sequence": len(self.events) + 1}
-        self.events.append(event)
+        session = self.sessions[session_id]
+        if event["type"] == "question_answered":
+            now = time.monotonic()
+            self.visible_session_id = session_id
+            if event["questionId"] == "Q1":
+                session.update(clock_hour=DEFAULT_VILLAGE_HOUR, clock_started=None, clock_locked=False)
+            elif event.get("roof") and session["clock_started"] is None and not session["clock_locked"]:
+                session["clock_started"] = now
+            event = {**event, "villageClock": self.clock_snapshot(session_id, session, now)}
+        event = self.append_event({**event, "sessionId": session_id})
         self.camera_holds.pop(session_id, None)
         if event["type"] == "question_answered":
             self.sessions[session_id]["lastView"] = event
@@ -69,7 +157,8 @@ class Exhibit:
             else:
                 session_id = secrets.token_urlsafe(18)
                 session = {"identity": None, "lastProgress": None, "lastView": None, "answers": {},
-                           "completedEvent": None, "resetEvent": None, "reviewing": False}
+                           "completedEvent": None, "resetEvent": None, "reviewing": False,
+                           "clock_hour": DEFAULT_VILLAGE_HOUR, "clock_started": None, "clock_locked": False}
                 self.sessions[session_id] = session
             previous = session["lastProgress"]
             if (session["identity"] != identity or not previous or previous["questionId"] != "Q1"
@@ -112,14 +201,14 @@ class Exhibit:
         action = payload.get("action")
         if not isinstance(session_id, str) or not session_id:
             raise ValueError("sessionId가 필요합니다.")
-        if action not in (*CAMERA_MOVEMENTS, "hold", "stop", "exterior", "interior",
+        if action not in (*CAMERA_MOVEMENTS, "hold", "stop", "clock", "exterior", "interior",
                           "enter_interior", "show_review", "resume"):
             raise ValueError("카메라 명령을 확인해 주세요.")
         with self.lock:
             session = self.sessions.get(session_id)
             if session is None:
                 raise RequestError(404, "체험 정보를 찾을 수 없어요. 처음부터 다시 시작해 주세요.")
-            if session["resetEvent"] or session["completedEvent"]:
+            if session["resetEvent"] or (session["completedEvent"] and not session.get("visiting")):
                 raise RequestError(409, "종료된 체험이에요. 처음부터 다시 시작해 주세요.")
             if action == "stop":
                 self.camera_holds.pop(session_id, None)
@@ -128,6 +217,15 @@ class Exhibit:
             progress = session["lastProgress"]
             if not view.get("roof"):
                 raise ValueError("집 외관을 먼저 골라 주세요.")
+            if action == "clock":
+                now = time.monotonic()
+                current = self.clock_snapshot(session_id, session, now)
+                hour = payload.get("hour", current["hour"])
+                locked = payload.get("locked", current["locked"])
+                if type(hour) not in (int, float) or not 0 <= hour < 24 or not isinstance(locked, bool):
+                    raise ValueError("시각과 시간 고정 설정을 확인해 주세요.")
+                session.update(clock_hour=hour, clock_started=None if locked else now, clock_locked=locked)
+                return {"villageClock": self.clock_snapshot(session_id, session, now)}
             if action == "hold":
                 direction = payload.get("direction")
                 if direction not in CAMERA_DIRECTIONS:
@@ -202,13 +300,15 @@ class Exhibit:
                     return previous
                 raise RequestError(409, "이미 마을에 등록된 집이에요. 새 체험을 시작해 주세요.")
             if final:
-                event = final_event(session["identity"], answers)
+                house = {**final_event(session["identity"], answers), "sessionId": session_id,
+                         "houseId": secrets.token_urlsafe(12)}
+                self.save_houses({**self.houses, house["houseId"]: house})
                 if (session["answers"] != answers or session["lastProgress"]["questionId"] != LAST_QUESTION
                         or session["lastView"] != session["lastProgress"]):
                     # A direct completion still publishes the chosen object before the final house.
                     progress = question_event(session["identity"], LAST_QUESTION, answers)
                     session["lastProgress"] = self.publish(session_id, progress)
-                event = self.publish(session_id, event)
+                event = self.publish(session_id, house)
                 session["completedEvent"] = event
             else:
                 question = payload.get("questionId")
@@ -234,12 +334,15 @@ class Exhibit:
         session_id = query.get("sessionId", [None])[0]
         with self.lock:
             cursor = len(self.events)
-            if after > cursor:
+            stream = query.get("stream", [None])[0]
+            if after > cursor or (stream and stream != self.stream):
                 raise RequestError(409, "이벤트 번호가 초기화됐어요. after=0부터 다시 요청해 주세요.")
             events = self.events[after:cursor]
             if session_id is not None:
                 events = [event for event in events if event["sessionId"] == session_id]
             result = {"events": events, "nextAfter": cursor}
+            if stream is not None:
+                result["stream"] = self.stream
             now = time.monotonic()
             active = []
             for sid, (direction, deadline) in list(self.camera_holds.items()):
@@ -249,14 +352,19 @@ class Exhibit:
                     active.append({"sessionId": sid, "direction": direction, "secondsLeft": deadline - now})
             if active:
                 result["cameraHolds"] = active
+            clock_id = session_id if session_id is not None else self.visible_session_id
+            clock_session = self.sessions.get(clock_id)
+            if clock_session and not clock_session["resetEvent"] and (not clock_session["completedEvent"] or clock_session.get("visiting")):
+                if clock_session["lastView"].get("roof"):
+                    result["villageClock"] = self.clock_snapshot(clock_id, clock_session, now)
             return result
 
 
 class ExhibitServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address):
-        self.exhibit = Exhibit()
+    def __init__(self, address, catalog_path=None):
+        self.exhibit = Exhibit(catalog_path)
         super().__init__(address, Handler)
 
 
@@ -276,11 +384,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/api/launcher-ready":
+            feature = parse_qs(url.query).get("feature")
+            marker = {"village-tour": VILLAGE_READY_MARKER, "house-placement": PLACEMENT_READY_MARKER}.get(
+                feature[0] if feature else None, b"village-v3-smooth-camera-hold-1")
+            return self.send_bytes(marker, "text/plain; charset=utf-8")
         if url.path == "/api/config":
             return self.json_reply(CONTENT)
-        if url.path == "/api/events":
+        if url.path in {"/api/events", "/api/village"}:
             try:
-                return self.json_reply(self.server.exhibit.poll(parse_qs(url.query, keep_blank_values=True)))
+                query = parse_qs(url.query, keep_blank_values=True)
+                reader = self.server.exhibit.poll if url.path == "/api/events" else self.server.exhibit.district
+                return self.json_reply(reader(query))
             except ValueError as exc:
                 return self.json_reply({"error": str(exc)}, getattr(exc, "status", 400))
         name = "index.html" if url.path == "/" else url.path[1:]
@@ -295,7 +410,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
-        if route not in {"/api/birth", "/api/preview", "/api/progress", "/api/complete", "/api/reset", "/api/camera"}:
+        if route not in {"/api/birth", "/api/preview", "/api/progress", "/api/complete", "/api/reset", "/api/camera", "/api/visit", "/api/village/clear"}:
             return self.json_reply({"error": "요청 주소를 확인해 주세요."}, 404)
         if self.headers.get_content_type() != "application/json":
             return self.json_reply({"error": "application/json 본문이 필요합니다."}, 415)
@@ -314,6 +429,12 @@ class Handler(BaseHTTPRequestHandler):
                 result = self.server.exhibit.reset(obj)
             elif route == "/api/camera":
                 result = self.server.exhibit.camera(obj)
+            elif route == "/api/visit":
+                result = self.server.exhibit.visit(obj)
+            elif route == "/api/village/clear":
+                if not IPv4Address(self.client_address[0]).is_loopback or self.headers.get("Origin"):
+                    raise RequestError(403, "마을을 실행하는 PC에서만 초기화할 수 있어요.")
+                result = self.server.exhibit.clear_village()
             else:
                 result = self.server.exhibit.submit(obj, final=(route == "/api/complete"))
             self.json_reply(result)
@@ -352,7 +473,7 @@ def main():
     parser.add_argument("--host", default="127.0.0.1", help="같은 Wi-Fi의 휴대폰에서 열려면 0.0.0.0")
     parser.add_argument("--port", type=int, default=8766)
     args = parser.parse_args()
-    with ExhibitServer((args.host, args.port)) as server:
+    with ExhibitServer((args.host, args.port), Path(__file__).with_name("placed_houses.json")) as server:
         print(question_page_instructions(*server.server_address), flush=True)
         print("전시장 메인 화면과 마을 화면은 Unity에서 실행합니다.", flush=True)
         try:

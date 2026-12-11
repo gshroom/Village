@@ -4,6 +4,8 @@ const app = document.getElementById("app");
 const state = {
   config: null, birth: null, lastBirthInput: null, screen: "intro", index: 0, answers: {}, review: null,
   cameraReady: false, reviewView: "exterior",
+  district: null, visiting: null,
+  clock: {hour:18.75, locked:false, rate:0, received:0},
   birthForm: {calendar: "solar", year: "", month: "", day: "", leapMonth: false, time: "", unknown: false},
 };
 const escapeHtml = value => String(value ?? "").replace(/[&<>"']/g, ch =>
@@ -51,6 +53,7 @@ function showError(text) {
 async function submit(action) {
   if (pending) return;
   finishCameraPress();
+  finishClockDrag();
   pending = true;
   const buttons = [...app.querySelectorAll("button")].filter(button => !button.disabled);
   const form = app.querySelector("form");
@@ -99,6 +102,7 @@ function questions() {
 }
 function go(screen) {
   finishCameraPress();
+  finishClockDrag();
   state.screen = screen;
   render();
   const heading = app.querySelector("h1");
@@ -205,9 +209,9 @@ function renderProfile() {
   $("#profile").onsubmit = event => {event.preventDefault(); state.index = 0; go("question");};
 }
 
-function optionsFor(question) {
+function optionsFor(question, complement = state.birth.complementElement) {
   return question.type === "element_object"
-    ? question.optionsByElement[state.birth.complementElement] : question.options;
+    ? question.optionsByElement[complement] : question.options;
 }
 
 function sendInOrder(path, payload) {
@@ -233,11 +237,120 @@ function cameraControls() {
     + ' aria-describedby="camera-hint"' + (state.cameraReady ? "" : " hidden") + '><div class="camera-pad">'
     + cameraKeys.map(([action, text, label]) => '<button type="button" class="camera-key" data-camera-action="'
       + action + '" aria-label="' + label + '">' + text + '</button>').join("")
-    + '</div><p id="camera-hint">화살표로 카메라를 움직일 수 있습니다</p></div>';
+    + '</div><div class="camera-options"><p id="camera-hint">화살표로 카메라를 움직일 수 있습니다</p>'
+    + '<div id="village-clock" class="village-clock" role="slider" tabindex="0" aria-label="마을 시각"'
+    + ' aria-valuemin="0" aria-valuemax="1439" aria-valuenow="1125" aria-valuetext="18:45">'
+    + '<span class="dial-label dial-top">00</span><span class="dial-label dial-right">06</span>'
+    + '<span class="dial-label dial-bottom">12</span><span class="dial-label dial-left">18</span>'
+    + '<span class="clock-hand" aria-hidden="true"></span></div>'
+    + '<div class="clock-options"><output id="village-time">18:45</output>'
+    + '<button id="clock-lock" type="button" class="camera-key" aria-pressed="false">시간 고정</button>'
+    + '</div></div></div>';
+}
+
+let clockDrag = null;
+let clockRevision = 0;
+
+function currentVillageHour() {
+  const {hour, rate, received} = state.clock;
+  return (hour + (performance.now() - received) * rate / 1000) % 24;
+}
+
+function syncVillageClock(snapshot) {
+  if (!snapshot) return;
+  state.clock = {hour:snapshot.hour, locked:snapshot.locked, rate:snapshot.hoursPerSecond, received:performance.now()};
+  drawVillageClock();
+}
+
+function drawVillageClock() {
+  const dial = $("#village-clock");
+  if (!dial) return;
+  const hour = clockDrag?.hour ?? currentVillageHour();
+  const minutes = Math.floor(hour * 60 + 0.000001) % 1440;
+  const label = String(Math.floor(minutes / 60)).padStart(2, "0") + ":" + String(minutes % 60).padStart(2, "0");
+  dial.style.setProperty("--clock-angle", hour * 15 + "deg");
+  dial.setAttribute("aria-valuenow", minutes);
+  dial.setAttribute("aria-valuetext", label);
+  $("#village-time").textContent = label;
+  $("#clock-lock").setAttribute("aria-pressed", String(state.clock.locked));
+}
+
+function sendClock(payload) {
+  return sendInOrder("/api/camera", {sessionId:state.birth.sessionId, action:"clock", ...payload});
+}
+
+function commitClockHour(hour) {
+  const revision = ++clockRevision;
+  state.clock = {...state.clock, hour, received:performance.now()};
+  drawVillageClock();
+  sendClock({hour}).then(result => {
+    if (revision === clockRevision && !clockDrag) syncVillageClock(result.villageClock);
+  }).catch(error => { if (revision === clockRevision && !pending) showError(error.message); });
+}
+
+function changeClockHand(event) {
+  const gesture = clockDrag;
+  const rect = event.currentTarget.getBoundingClientRect();
+  const x = event.clientX - rect.left - rect.width / 2;
+  const y = event.clientY - rect.top - rect.height / 2;
+  if (Math.hypot(x, y) < 7) return;
+  const angle = (Math.atan2(x, -y) + 2 * Math.PI) % (2 * Math.PI);
+  const hour = (Math.round(angle * 288 / (2 * Math.PI)) % 288) / 12;
+  if (hour === gesture.hour) return;
+  gesture.hour = hour;
+  drawVillageClock();
+  if (gesture.sending || performance.now() - gesture.lastSent < 100) return;
+  gesture.lastSent = performance.now();
+  gesture.sending = true;
+  sendClock({hour}).catch(() => {}).finally(() => { gesture.sending = false; });
+}
+
+function finishClockDrag(pointerId) {
+  if (!clockDrag || (pointerId !== undefined && clockDrag.pointerId !== pointerId)) return;
+  const hour = clockDrag.hour;
+  clockDrag = null;
+  if (hour !== null) commitClockHour(hour);
+}
+
+function bindVillageClock(controls) {
+  const dial = $("#village-clock");
+  dial.onpointerdown = event => {
+    if (pending || controls.hidden || !event.isPrimary || event.button !== 0 || clockDrag) return;
+    finishCameraPress();
+    clockRevision++;
+    clockDrag = {pointerId:event.pointerId, hour:null, lastSent:-Infinity, sending:false};
+    dial.setPointerCapture(event.pointerId);
+    changeClockHand(event);
+  };
+  dial.onpointermove = event => {
+    if (clockDrag?.pointerId === event.pointerId) changeClockHand(event);
+  };
+  dial.onpointerup = event => {
+    if (clockDrag?.pointerId === event.pointerId) changeClockHand(event);
+    finishClockDrag(event.pointerId);
+  };
+  dial.onpointercancel = dial.onlostpointercapture = event => finishClockDrag(event.pointerId);
+  dial.onkeydown = event => {
+    const offsets = {ArrowLeft:-.25, ArrowDown:-.25, ArrowRight:.25, ArrowUp:.25, PageDown:-1, PageUp:1};
+    if (!(event.key in offsets) && event.key !== "Home" && event.key !== "End") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pending || event.repeat) return;
+    const hour = event.key === "Home" ? 0 : event.key === "End" ? 23.75
+      : (Math.round(currentVillageHour()*4)/4 + offsets[event.key] + 24) % 24;
+    commitClockHour(hour);
+  };
+  $("#clock-lock").onclick = () => submit(async () => {
+    const revision = ++clockRevision;
+    const result = await sendClock({locked: !state.clock.locked});
+    if (revision === clockRevision) syncVillageClock(result.villageClock);
+  });
+  drawVillageClock();
 }
 
 function bindCameraControls() {
   const controls = $("#camera-controls");
+  bindVillageClock(controls);
   for (const button of controls.querySelectorAll("[data-camera-action]")) {
     const action = button.dataset.cameraAction;
     if (action === "reset") {
@@ -331,8 +444,8 @@ document.addEventListener("keyup", event => {
   }
 });
 document.addEventListener("visibilitychange", () => { if (document.hidden) finishCameraPress(); });
-window.addEventListener("blur", () => finishCameraPress());
-window.addEventListener("pagehide", () => finishCameraPress());
+window.addEventListener("blur", () => { finishCameraPress(); finishClockDrag(); });
+window.addEventListener("pagehide", () => { finishCameraPress(); finishClockDrag(); });
 
 function renderQuestion() {
   const all = questions();
@@ -375,6 +488,7 @@ function renderQuestion() {
     lastPreview = request;
     request.then(view => {
       if (!form.isConnected || lastPreview !== request) return;
+      if (!state.cameraReady) syncVillageClock(view.villageClock);
       state.cameraReady = Boolean(view.roof);
       $("#camera-controls").hidden = !state.cameraReady;
     }).catch(error => {
@@ -388,6 +502,7 @@ function renderQuestion() {
       const previousQuestion = index === 0 ? "Q1" : all[index - 1].question.id;
       const restored = await sendPreview({sessionId, questionId: previousQuestion, restore: true});
       state.cameraReady = Boolean(restored.roof);
+      syncVillageClock(restored.villageClock);
       for (const {question: discarded} of all.slice(index)) delete state.answers[discarded.id];
       if (index === 0) go("profile");
       else { state.index = index - 1; go("question"); }
@@ -402,6 +517,7 @@ function renderQuestion() {
       const answers = currentAnswers();
       await previewQueue;
       const progress = await api("/api/progress", {sessionId, questionId: question.id, answers});
+      if (!state.cameraReady) syncVillageClock(progress.villageClock);
       state.cameraReady = Boolean(progress.roof);
       if (last) {
         await sendCamera("show_review");
@@ -418,15 +534,17 @@ function renderQuestion() {
 }
 
 function renderResult() {
-  const result = state.review;
+  const tour = state.screen === "tour";
+  const result = tour ? state.visiting : state.review;
   const summary = questions().map(({question}) => {
-    const option = optionsFor(question).find(item => item.value === result[question.field]);
+    const option = optionsFor(question, result.complementElement).find(item => item.value === result[question.field]);
     const label = {roof:"집 외관", base_color:"집의 기본색", style:"실내 분위기", element_object:"보완 소품"}[question.field];
-    const value = question.field === "base_color" && option.value === "recommended"
-      ? colorLabel(result.resolvedBaseColor) + " (추천색)" : option.label;
+    const value = question.field === "base_color" && option?.value === "recommended"
+      ? colorLabel(result.resolvedBaseColor) + " (추천색)" : (option?.label ?? result[question.field]);
     return [label, value];
   });
-  app.innerHTML = '<article class="result"><h1 class="result-title">집을 완성했어요</h1>'
+  app.innerHTML = '<article class="result"><h1 class="result-title">'
+    + (tour ? escapeHtml(elementName(result.villageId) + " 마을 · " + result.number + "번 집") : "집을 완성했어요") + '</h1>'
     + '<dl class="summary-list">' + rows(summary) + '</dl>'
     + '<div class="camera-views" role="group" aria-label="완성된 집 보기">'
     + [["exterior", "집 외관 보기"], ["interior", "집 내부 보기"]].map(([view, label]) =>
@@ -434,9 +552,10 @@ function renderResult() {
       + (state.reviewView === view) + '">' + label + '</button>').join("") + '</div>'
     + cameraControls()
     + errorRegion
-    + '<div class="actions result-actions"><button class="text-btn" type="button" id="back">이전</button>'
+    + (tour ? '<div class="actions result-actions"><button class="primary" type="button" id="leave-house">나가기</button></div>'
+      : '<div class="actions result-actions"><button class="text-btn" type="button" id="back">이전</button>'
     + '<button class="secondary" type="button" id="again">처음부터 다시 하기</button>'
-    + '<button class="primary" type="button" id="place-house" disabled>마을에 집 배치하기</button></div></article>';
+    + '<button class="primary" type="button" id="place-house">마을에 집 배치하기</button></div>') + '</article>';
   bindCameraControls();
   const viewButtons = [...app.querySelectorAll("[data-camera-view]")];
   for (const button of viewButtons) button.onclick = () => submit(async () => {
@@ -446,20 +565,91 @@ function renderResult() {
     for (const choice of viewButtons)
       choice.setAttribute("aria-pressed", String(choice.dataset.cameraView === view));
   });
+  if (tour) {
+    $("#leave-house").onclick = () => submit(async () => {
+      await sendInOrder("/api/visit", {sessionId:state.birth.sessionId, houseId:null});
+      state.visiting = null;
+      state.cameraReady = false;
+      go("placed");
+      await loadDistrict(state.district);
+    });
+    return;
+  }
+  $("#place-house").onclick = () => submit(async () => {
+    const answers = Object.fromEntries(questions().map(({question}) => [question.id, result[question.field]]));
+    const placement = await sendInOrder("/api/complete", {sessionId: state.birth.sessionId, answers});
+    state.review = placement;
+    state.cameraReady = false;
+    go("placed");
+  });
   $("#back").onclick = () => submit(async () => {
     await sendCamera("resume");
     state.review = null;
     state.index = questions().length - 1;
     go("question");
   });
-  $("#again").onclick = () => submit(async () => {
+  $("#again").onclick = startAgain;
+}
+
+async function loadDistrict(district) {
+  const {houses} = await api("/api/village?district=" + encodeURIComponent(district));
+  state.district = district;
+  const list = $("#district-houses");
+  list.innerHTML = '<h2 tabindex="-1">' + escapeHtml(elementName(district) + " 마을") + '</h2>'
+    + '<div class="district-map" data-map-district="' + escapeHtml(district) + '" role="img" aria-label="'
+    + escapeHtml(elementName(district) + ' 마을 지도') + '"></div>'
+    + (houses.length ? '<ul class="village-houses">' + houses.map((house, index) => {
+      const choices = questions();
+      const label = field => {
+        const {question} = choices.find(entry => entry.question.field === field);
+        return optionsFor(question, house.complementElement).find(item => item.value === house[field])?.label;
+      };
+      const detail = [label("roof"), colorLabel(house.resolvedBaseColor), label("style")].filter(Boolean).join(" · ");
+      return '<li><button class="secondary village-house" type="button" data-house-index="' + index + '"><strong>'
+        + (index + 1) + '번 집' + (house.houseId === state.review.houseId ? ' · 내 집' : '') + '</strong><span>'
+        + escapeHtml(detail) + '</span></button></li>';
+    }).join("") + '</ul>' : '<p>아직 이 구역에 배치된 집이 없어요.</p>');
+  for (const button of app.querySelectorAll("[data-district]"))
+    button.setAttribute("aria-pressed", String(button.dataset.district === district));
+  for (const button of list.querySelectorAll("[data-house-index]")) button.onclick = () => submit(async () => {
+    const index = Number(button.dataset.houseIndex);
+    const house = await sendInOrder("/api/visit", {sessionId:state.birth.sessionId, houseId:houses[index].houseId});
+    state.visiting = {...house, number:index + 1};
+    state.reviewView = "exterior";
+    state.cameraReady = true;
+    syncVillageClock(house.villageClock);
+    go("tour");
+  });
+  list.querySelector("h2").focus();
+}
+
+function renderPlaced() {
+  const {villageId, villageDirection} = state.review;
+  const district = elementName(villageId) + " · " + villageDirection;
+  app.innerHTML = '<article class="result"><h1 class="result-title">마을에 집을 보냈어요</h1>'
+    + '<dl class="summary-list">' + rows([["배치 구역", district]]) + '</dl>'
+    + '<div class="village-districts" role="group" aria-label="둘러볼 마을 선택">'
+    + ["fire", "water", "wood", "metal", "earth"].map(id => '<button type="button" class="secondary" data-district="'
+      + id + '" aria-pressed="false">' + escapeHtml(elementName(id) + " 마을") + '</button>').join("") + '</div>'
+    + '<section id="district-houses" class="district-houses" aria-live="polite"></section>'
+    + errorRegion
+    + '<div class="actions result-actions"><button class="primary" type="button" id="again">새 집 만들기</button></div></article>';
+  $("#again").onclick = startAgain;
+  for (const button of app.querySelectorAll("[data-district]")) button.onclick = () => submit(() => loadDistrict(button.dataset.district));
+}
+
+function startAgain() {
+  return submit(async () => {
     await previewQueue;
     await api("/api/reset", {sessionId: state.birth.sessionId});
     rememberSession(null);
     state.birth = null;
     state.lastBirthInput = null;
     state.review = null;
+    state.district = null;
+    state.visiting = null;
     state.cameraReady = false;
+    state.clock = {hour:18.75, locked:false, rate:0, received:performance.now()};
     state.answers = {};
     state.index = 0;
     state.birthForm = {calendar:"solar",year:"",month:"",day:"",leapMonth:false,time:"",unknown:false};
@@ -467,7 +657,7 @@ function renderResult() {
   });
 }
 function render() {
-  ({intro:renderIntro,birth:renderBirth,profile:renderProfile,question:renderQuestion,result:renderResult})[state.screen]();
+  ({intro:renderIntro,birth:renderBirth,profile:renderProfile,question:renderQuestion,result:renderResult,placed:renderPlaced,tour:renderResult})[state.screen]();
 }
 async function load() {
   app.setAttribute("aria-busy","true");
@@ -484,4 +674,5 @@ async function load() {
     $("#retry").onclick=load;
   } finally { app.setAttribute("aria-busy","false"); }
 }
+setInterval(() => { if (state.cameraReady) drawVillageClock(); }, 180);
 load();

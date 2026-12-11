@@ -105,7 +105,23 @@ h1, h2 { text-wrap: pretty; }
 .result-actions { flex-wrap: wrap; }
 .result-actions #place-house:disabled { cursor: default; }
 .camera-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; margin-top: 16px; padding: 12px; border: 1px solid var(--line); border-radius: 5px; }
-.camera-controls p { flex: 1 1 88px; color: var(--muted); font-size: 14px; }
+.camera-options { flex: 1 1 148px; display: grid; justify-items: start; gap: 8px; }
+.camera-options p { color: var(--muted); font-size: 14px; }
+.village-clock { width: 142px; height: 142px; position: relative; border: 2px solid #98ac96; border-radius: 50%; background: var(--white); color: var(--pine); cursor: grab; touch-action: none; user-select: none; }
+.village-clock:active { cursor: grabbing; }
+.village-clock:focus-visible { outline: 3px solid #847137; outline-offset: 3px; }
+.village-clock::before { content: ""; position: absolute; inset: 4px; border-radius: 50%; background: repeating-conic-gradient(from -1deg, #8ca38d 0deg 2deg, transparent 2deg 15deg); mask-image: radial-gradient(transparent 64%, #000 65% 70%, transparent 71%); pointer-events: none; }
+.dial-label { position: absolute; font-size: 13px; line-height: 1; font-weight: 800; pointer-events: none; }
+.dial-top { left: 50%; top: 15px; transform: translateX(-50%); }
+.dial-bottom { left: 50%; bottom: 15px; transform: translateX(-50%); }
+.dial-left { top: 50%; left: 14px; transform: translateY(-50%); }
+.dial-right { top: 50%; right: 14px; transform: translateY(-50%); }
+.clock-hand { position: absolute; left: calc(50% - 3px); bottom: 50%; width: 6px; height: 44px; background: #a27639; border-radius: 6px; transform: rotate(var(--clock-angle, 281.25deg)); transform-origin: center bottom; pointer-events: none; }
+.village-clock::after { content: ""; position: absolute; left: 50%; top: 50%; width: 11px; height: 11px; transform: translate(-50%, -50%); background: var(--pine); border-radius: 50%; pointer-events: none; }
+.clock-options { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#village-time { color: var(--pine); font-weight: 800; font-variant-numeric: tabular-nums; }
+#clock-lock { min-height: 48px; padding: 0 10px; font-size: 14px; }
+#clock-lock[aria-pressed="true"] { background: var(--pine); color: var(--white); border-color: var(--pine); }
 .camera-pad {
   --camera-key-size: 56px;
   display: grid;
@@ -176,6 +192,7 @@ h1, h2 { text-wrap: pretty; }
   .choice { padding: 11px 13px; }
   .result { margin-top: 29px; }
   .camera-pad { --camera-key-size: 64px; gap: 10px; }
+  #clock-lock { min-height: 54px; }
   .camera-views button { min-height: 54px; touch-action: manipulation; }
   .result-banner { padding: 13px; gap: 6px; }
   .result-banner dd { font-size: 16px; }
@@ -183,3 +200,16 @@ h1, h2 { text-wrap: pretty; }
 @media (prefers-reduced-motion: no-preference) {
   .primary, .choice { transition: background-color 150ms, border-color 150ms; }
 }
+
+.village-districts { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0; }
+.village-districts button[aria-pressed="true"] { background: var(--pine); color: var(--white); border-color: var(--pine); }
+.district-houses:empty { display: none; }
+.district-houses h2 { margin: 16px 0 10px; }
+.district-map { aspect-ratio: 2 / 1; max-height: 300px; border-radius: 12px; background: var(--pine) url("/village-map.png") 50% 50% / 255% auto no-repeat; }
+.district-map[data-map-district="wood"] { background-position: 100% 48%; }
+.district-map[data-map-district="fire"] { background-position: 50% 94%; }
+.district-map[data-map-district="metal"] { background-position: 0 49%; }
+.district-map[data-map-district="water"] { background-position: 50% 4%; }
+.village-houses { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
+.village-house { width: 100%; display: grid; justify-items: start; gap: 5px; text-align: left; }
+.village-house span { font-size: 14px; }
