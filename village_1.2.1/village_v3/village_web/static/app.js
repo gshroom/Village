@@ -125,10 +125,11 @@ function frame(category, stepText, fraction, body) {
 }
 
 function renderIntro() {
-  app.innerHTML = '<div class="intro"><div><h1>오행 마을에서<br>짓는 나의 집</h1>'
-    + '<p class="intro-copy">나의 대표 오행과 보완 테마를 확인하고 집의 외관, 색, 분위기와 소품을 골라 보세요.</p>'
-    + '<button type="button" class="primary" id="start">시작하기' + arrow + '</button></div>'
-    + '<figure class="map-plate"><img src="/village-concept.jpg" width="1039" height="585" alt="호수와 숲으로 이어진 오행 마을 전경"></figure></div>';
+  app.innerHTML = '<section class="intro" aria-labelledby="intro-title">'
+    + '<div class="intro-scene"><img src="/christmas-village.webp" width="1536" height="1024" fetchpriority="high" alt="별이 달린 트리와 목도리를 맨 눈사람 주위로 파스텔빛 작은 집들이 모인 크리스마스 마을"></div>'
+    + '<div class="intro-content"><h1 id="intro-title">오행 마을에서<br>짓는 나의 집</h1>'
+    + '<p class="intro-copy">나의 오행에 어울리는 색과 소품을 골라<br>크리스마스 마을에 내 집을 지어 보세요.</p>'
+    + '<button type="button" class="primary" id="start">내 집 짓기' + arrow + '</button></div></section>';
   $("#start").onclick = () => go("birth");
 }
 
@@ -539,16 +540,20 @@ function renderQuestion() {
   };
 }
 
+function houseDetails(result) {
+  const labels = {roof:"집 외관", base_color:"집의 기본색", style:"실내 분위기", element_object:"보완 소품"};
+  return questions().map(({question}) => {
+    const option = optionsFor(question, result.complementElement).find(item => item.value === result[question.field]);
+    const value = question.field === "base_color" && option?.value === "recommended"
+      ? colorLabel(result.resolvedBaseColor) + " (추천색)" : (option?.label ?? result[question.field]);
+    return {field: question.field, label: labels[question.field], value};
+  });
+}
+
 function renderResult() {
   const tour = state.screen === "tour";
   const result = tour ? state.visiting : state.review;
-  const summary = questions().map(({question}) => {
-    const option = optionsFor(question, result.complementElement).find(item => item.value === result[question.field]);
-    const label = {roof:"집 외관", base_color:"집의 기본색", style:"실내 분위기", element_object:"보완 소품"}[question.field];
-    const value = question.field === "base_color" && option?.value === "recommended"
-      ? colorLabel(result.resolvedBaseColor) + " (추천색)" : (option?.label ?? result[question.field]);
-    return [label, value];
-  });
+  const summary = houseDetails(result).map(({label, value}) => [label, value]);
   if (tour) summary.unshift(["닉네임", result.nickname || "이름 없는 집"]);
   app.innerHTML = '<article class="result"><h1 class="result-title">'
     + (tour ? escapeHtml(elementName(result.villageId) + " 마을 · " + result.number + "번 집") : "집을 완성했어요") + '</h1>'
@@ -639,11 +644,27 @@ setInterval(() => {
   if (!pending && state.screen === "placed" && state.district) loadDistrict(state.district, true).catch(() => {});
 }, 3000);
 
+function placementCard(house) {
+  const hanja = {wood:"木", fire:"火", earth:"土", metal:"金", water:"水"};
+  const element = key => elementName(key) + "(" + hanja[key] + ")";
+  const village = element(house.villageId) + " " + house.villageDirection + " 마을";
+  const title = house.nickname ? house.nickname + "님의 집" : "마을에 지은 내 집";
+  const elements = [["나의 대표 오행", element(house.characterElement)], ["집의 보완 오행", element(house.complementElement)]];
+  const details = houseDetails(house).map(({field, label, value}) => {
+    const chip = field === "base_color"
+      ? '<i class="color-chip" data-color="' + escapeHtml(house.resolvedBaseColor) + '" aria-hidden="true"></i>' : "";
+    return '<div><dt>' + escapeHtml(label) + '</dt><dd>' + chip + escapeHtml(value) + '</dd></div>';
+  });
+  return '<section class="house-card" aria-labelledby="house-card-title">'
+    + '<div class="house-card-hero"><p class="house-card-village">' + escapeHtml(village) + ' · 배치 완료</p>'
+    + '<h1 id="house-card-title" class="house-card-title">' + escapeHtml(title) + '</h1></div>'
+    + '<div class="house-card-body"><dl class="house-card-elements">' + rows(elements) + '</dl>'
+    + '<dl class="house-card-details">' + details.join("") + '</dl></div></section>';
+}
+
 function renderPlaced() {
-  const {villageId, villageDirection} = state.review;
-  const district = elementName(villageId) + " · " + villageDirection;
-  app.innerHTML = '<article class="result"><h1 class="result-title">마을에 집을 보냈어요</h1>'
-    + '<dl class="summary-list">' + rows([["배치 구역", district]]) + '</dl>'
+  app.innerHTML = '<article class="result placed-result">' + placementCard(state.review)
+    + '<h2 class="village-browse-title">마을 둘러보기</h2>'
     + '<div class="village-districts" role="group" aria-label="둘러볼 마을 선택">'
     + ["fire", "water", "wood", "metal", "earth"].map(id => '<button type="button" class="secondary" data-district="'
       + id + '" aria-pressed="false">' + escapeHtml(elementName(id) + " 마을") + '</button>').join("") + '</div>'
